@@ -318,33 +318,35 @@ export default function OrderReceiptModal({
         )}
       </Modal>
 
-      <style jsx global>{`
-        @media print {
-          body * {
-            visibility: hidden !important;
+      {order && (
+        <style jsx global>{`
+          @media print {
+            body * {
+              visibility: hidden !important;
+            }
+            #admin-printable-receipt,
+            #admin-printable-receipt * {
+              visibility: visible !important;
+            }
+            #admin-printable-receipt {
+              position: fixed !important;
+              left: 50% !important;
+              top: 0 !important;
+              transform: translateX(-50%) !important;
+              width: 80mm !important;
+              max-width: 80mm !important;
+              border: none !important;
+              box-shadow: none !important;
+              margin: 0 !important;
+              padding: 4mm !important;
+              background: white !important;
+            }
+            .no-print {
+              display: none !important;
+            }
           }
-          #admin-printable-receipt,
-          #admin-printable-receipt * {
-            visibility: visible !important;
-          }
-          #admin-printable-receipt {
-            position: fixed !important;
-            left: 50% !important;
-            top: 0 !important;
-            transform: translateX(-50%) !important;
-            width: 80mm !important;
-            max-width: 80mm !important;
-            border: none !important;
-            box-shadow: none !important;
-            margin: 0 !important;
-            padding: 4mm !important;
-            background: white !important;
-          }
-          .no-print {
-            display: none !important;
-          }
-        }
-      `}</style>
+        `}</style>
+      )}
     </>
   );
 }

@@ -174,9 +174,271 @@ export default function KitchenPrepModal({
     }
   };
 
-  // Handle Print Sheet
+  // Handle Professional Print Sheet (Isolated A4 Print Engine)
   const handlePrint = () => {
-    window.print();
+    if (aggregatedItems.length === 0) {
+      showToast({ title: 'ไม่มีรายการขนมที่ต้องพิมพ์', variant: 'info' });
+      return;
+    }
+
+    const printFrame = document.createElement('iframe');
+    printFrame.style.position = 'fixed';
+    printFrame.style.right = '0';
+    printFrame.style.bottom = '0';
+    printFrame.style.width = '0';
+    printFrame.style.height = '0';
+    printFrame.style.border = '0';
+    document.body.appendChild(printFrame);
+
+    const doc = printFrame.contentWindow?.document;
+    if (!doc) return;
+
+    const printTimeStr = new Date().toLocaleTimeString('th-TH', {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+
+    const rowsHtml = aggregatedItems
+      .map(
+        (item, idx) => `
+        <tr>
+          <td style="text-align: center; color: #64748b; font-weight: 500;">${idx + 1}</td>
+          <td style="font-weight: 600; color: #0f172a; font-size: 13.5px;">${item.productName}</td>
+          <td style="text-align: center;">
+            <span style="font-size: 16px; font-weight: 800; color: #0f172a;">${item.totalQuantity}</span>
+            <span style="font-size: 11px; color: #64748b; margin-left: 2px;">ชิ้น</span>
+          </td>
+          <td style="text-align: center; color: #475569; font-size: 12.5px;">${item.orderCount} ออเดอร์</td>
+          <td>
+            <div style="display: flex; flex-wrap: wrap; gap: 4px;">
+              ${item.orders
+                .map(
+                  (o) =>
+                    `<span style="display: inline-block; padding: 2px 6px; font-size: 10.5px; font-family: monospace; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 4px; color: #334155;">#${o.orderNumber} <strong style="color: #0284c7;">x${o.quantity}</strong></span>`
+                )
+                .join('')}
+            </div>
+          </td>
+          <td style="text-align: center;">
+            <div style="width: 20px; height: 20px; border: 1.5px solid #64748b; border-radius: 4px; margin: 0 auto; background: #ffffff;"></div>
+          </td>
+        </tr>
+      `
+      )
+      .join('');
+
+    doc.open();
+    doc.write(`
+      <!DOCTYPE html>
+      <html lang="th">
+      <head>
+        <meta charset="utf-8">
+        <title>ใบสรุปยอดอบขนม - Bibi's Treats</title>
+        <style>
+          @page {
+            size: A4 portrait;
+            margin: 12mm 15mm;
+          }
+          * {
+            box-sizing: border-box;
+            -webkit-print-color-adjust: exact !important;
+            print-color-adjust: exact !important;
+          }
+          body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans Thai", "Helvetica Neue", sans-serif;
+            color: #0f172a;
+            background: #ffffff;
+            margin: 0;
+            padding: 0;
+            font-size: 13px;
+            line-height: 1.4;
+          }
+          .header {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            padding-bottom: 12px;
+            border-bottom: 2px solid #0f172a;
+            margin-bottom: 14px;
+          }
+          .brand-title {
+            font-size: 22px;
+            font-weight: 800;
+            letter-spacing: -0.02em;
+            color: #0f172a;
+            margin: 0;
+          }
+          .brand-subtitle {
+            font-size: 11px;
+            text-transform: uppercase;
+            letter-spacing: 0.15em;
+            color: #64748b;
+            margin-top: 2px;
+            font-weight: 600;
+          }
+          .doc-title {
+            font-size: 15px;
+            font-weight: 700;
+            color: #1e293b;
+            margin-top: 6px;
+          }
+          .doc-meta {
+            font-size: 12px;
+            color: #475569;
+            margin-top: 2px;
+          }
+          .header-right {
+            text-align: right;
+          }
+          .print-badge {
+            display: inline-block;
+            background: #f1f5f9;
+            border: 1px solid #cbd5e1;
+            padding: 4px 10px;
+            border-radius: 6px;
+            font-size: 12px;
+            font-weight: 700;
+            color: #0f172a;
+          }
+          .print-time {
+            font-size: 11px;
+            color: #64748b;
+            margin-top: 6px;
+          }
+          .kpi-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 10px;
+            margin-bottom: 16px;
+          }
+          .kpi-card {
+            border: 1px solid #e2e8f0;
+            background: #f8fafc;
+            border-radius: 6px;
+            padding: 10px 14px;
+          }
+          .kpi-label {
+            font-size: 11px;
+            color: #64748b;
+            font-weight: 500;
+          }
+          .kpi-value {
+            font-size: 20px;
+            font-weight: 800;
+            color: #0f172a;
+            margin-top: 2px;
+          }
+          .table-container {
+            width: 100%;
+          }
+          table {
+            width: 100%;
+            border-collapse: collapse;
+          }
+          th {
+            background: #f1f5f9;
+            color: #334155;
+            font-weight: 700;
+            font-size: 12px;
+            text-align: left;
+            padding: 8px 10px;
+            border-top: 1px solid #cbd5e1;
+            border-bottom: 1.5px solid #94a3b8;
+          }
+          td {
+            padding: 9px 10px;
+            border-bottom: 1px solid #e2e8f0;
+            vertical-align: middle;
+          }
+          tr:nth-child(even) td {
+            background-color: #fafbfd;
+          }
+          .footer {
+            margin-top: 24px;
+            padding-top: 14px;
+            border-top: 1px dashed #cbd5e1;
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-end;
+            font-size: 11px;
+            color: #64748b;
+          }
+          .sign-area {
+            font-size: 12px;
+            color: #334155;
+          }
+        </style>
+      </head>
+      <body>
+        <div class="header">
+          <div>
+            <div class="brand-subtitle">Artisanal Bakery · Kitchen Operations</div>
+            <h1 class="brand-title">Bibi's Treats</h1>
+            <div class="doc-title">ใบสรุปยอดอบขนมประจำวัน (Kitchen Bake Sheet)</div>
+            <div class="doc-meta">รอบวันที่: <strong>${dateLabel}</strong> · สถานะ: ${includePending ? 'รวมออเดอร์ทั้งหมด' : 'เฉพาะที่ยืนยันแล้ว'}</div>
+          </div>
+          <div class="header-right">
+            <div class="print-badge">ยอดอบรวม: ${totalPieces} ชิ้น</div>
+            <div class="print-time">พิมพ์เมื่อ: ${new Date().toLocaleDateString('th-TH')} ${printTimeStr} น.</div>
+          </div>
+        </div>
+
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <div class="kpi-label">ขนมที่ต้องอบรวม</div>
+            <div class="kpi-value">${totalPieces} <span style="font-size: 13px; font-weight: normal; color: #64748b;">ชิ้น</span></div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">จำนวนคำสั่งซื้อในรอบนี้</div>
+            <div class="kpi-value">${filteredOrders.length} <span style="font-size: 13px; font-weight: normal; color: #64748b;">ออเดอร์</span></div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">จำนวนเมนูที่ต้องทำ</div>
+            <div class="kpi-value">${aggregatedItems.length} <span style="font-size: 13px; font-weight: normal; color: #64748b;">เมนู</span></div>
+          </div>
+        </div>
+
+        <div class="table-container">
+          <table>
+            <thead>
+              <tr>
+                <th style="width: 40px; text-align: center;">#</th>
+                <th>ชื่อเมนูขนม</th>
+                <th style="width: 110px; text-align: center;">จำนวนที่ต้องอบ</th>
+                <th style="width: 100px; text-align: center;">จำนวนออเดอร์</th>
+                <th>รายละเอียดคำสั่งซื้อ (Order Tags)</th>
+                <th style="width: 65px; text-align: center;">เช็กอบ</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${rowsHtml}
+            </tbody>
+          </table>
+        </div>
+
+        <div class="footer">
+          <div>
+            <div>* หมายเหตุ: ตรวจสอบจำนวนชิ้นและสภาพขนมก่อนส่งมอบต่อแผนกแพ็กกล่องพัสดุ</div>
+            <div style="margin-top: 3px;">Bibi's Treats Admin Operations System</div>
+          </div>
+          <div class="sign-area">
+            ผู้จัดเตรียม: __________________________ เวลาที่อบเสร็จ: _______________
+          </div>
+        </div>
+      </body>
+      </html>
+    `);
+    doc.close();
+
+    printFrame.contentWindow?.focus();
+    setTimeout(() => {
+      printFrame.contentWindow?.print();
+      setTimeout(() => {
+        if (document.body.contains(printFrame)) {
+          document.body.removeChild(printFrame);
+        }
+      }, 1000);
+    }, 250);
   };
 
   // Handle Professional Export Image (Captures the complete, unclipped high-res luxury sheet)
