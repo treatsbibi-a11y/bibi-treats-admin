@@ -5,6 +5,34 @@ import { getD1OrderDetail, CloudflareD1Binding } from '@/lib/d1';
 import { resolveD1Binding } from '@/lib/d1-remote';
 import { getRequestContext } from '@cloudflare/next-on-pages';
 import { notifyOrderStatusUpdatedToLine } from '@/lib/line';
+import { notifyCustomerOrderWebPush } from '@/lib/web-push';
+
+const STATUS_PUSH_MESSAGES: Record<string, { title: string; body: string }> = {
+  CONFIRMED: {
+    title: 'ร้านยืนยันออเดอร์แล้ว',
+    body: 'คำสั่งซื้อของคุณได้รับการยืนยันแล้ว สามารถชำระเงินหรือรอคิวอบได้เลยค่ะ',
+  },
+  PAID: {
+    title: 'ตรวจสอบสลิปเรียบร้อยแล้ว',
+    body: 'ได้รับยอดชำระเงินของคุณเรียบร้อยแล้ว กำลังส่งเข้าคิวเตรียมขนมค่ะ',
+  },
+  PREPARING: {
+    title: 'กำลังอบและเตรียมขนม',
+    body: 'เชฟกำลังอบและจัดเตรียมขนมของคุณอย่างพิถีพิถันค่ะ',
+  },
+  SHIPPING: {
+    title: 'จัดส่งขนมแล้ว',
+    body: 'ขนมของคุณถูกจัดส่งเรียบร้อยแล้ว รอรับความอร่อยได้เลยค่ะ',
+  },
+  COMPLETED: {
+    title: 'คำสั่งซื้อเสร็จสมบูรณ์',
+    body: 'ขอบคุณที่อุดหนุน Bibi\'s Treats นะคะ หวังว่าจะชอบขนมของเราค่ะ',
+  },
+  CANCELLED: {
+    title: 'คำสั่งซื้อถูกยกเลิก',
+    body: 'คำสั่งซื้อของคุณถูกยกเลิก หากมีข้อสงสัยติดต่อร้านได้ตลอดเวลาค่ะ',
+  },
+};
 
 export const dynamic = 'force-dynamic';
 
@@ -245,9 +273,25 @@ async function handleUpdateOrder(req: NextRequest, id: string) {
         } catch {
           runtimeEnv = process.env;
         }
-        await notifyOrderStatusUpdatedToLine(updated, newStatus, runtimeEnv).catch((e) =>
-          console.error('[LINE Notify Error]', e)
-        );
+        const statusMsg = STATUS_PUSH_MESSAGES[newStatus];
+        await Promise.allSettled([
+          notifyOrderStatusUpdatedToLine(updated, newStatus, runtimeEnv).catch((e) =>
+            console.error('[LINE Notify Error]', e)
+          ),
+          statusMsg
+            ? notifyCustomerOrderWebPush(
+                d1Binding,
+                updated.orderNumber,
+                {
+                  title: `${statusMsg.title} (#${updated.orderNumber})`,
+                  body: statusMsg.body,
+                  url: `/order-success/${encodeURIComponent(updated.orderNumber)}`,
+                  tag: `order-status-${updated.orderNumber}`,
+                },
+                runtimeEnv
+              )
+            : Promise.resolve(),
+        ]);
       }
       return NextResponse.json(updated);
     }

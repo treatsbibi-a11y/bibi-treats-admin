@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
@@ -15,12 +15,27 @@ import {
   faRightFromBracket,
   faChevronRight,
   faBagShopping,
+  faSpinner,
+  faCheckCircle,
+  faPaperPlane,
 } from '@fortawesome/free-solid-svg-icons';
 import { getBreadcrumbs } from '@/lib/admin-nav';
 import { getStorefrontUrl } from '@/lib/utils';
 import { useTheme } from '@/components/theme/ThemeProvider';
 import { DropdownMenu } from '@/components/ui/DropdownMenu';
+import { showToast } from '@/components/ui/Toast';
 import { OrderDetail, StoreSettingsData } from '@/types';
+
+function urlBase64ToUint8Array(base64String: string) {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = window.atob(base64);
+  const outputArray = new Uint8Array(rawData.length);
+  for (let i = 0; i < rawData.length; ++i) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
+}
 
 interface AdminHeaderProps {
   onOpenMobileSidebar: () => void;
@@ -46,6 +61,114 @@ export default function AdminHeader({
   const { resolvedTheme, toggleTheme } = useTheme();
   const [notifOpen, setNotifOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [pushSupported, setPushSupported] = useState(false);
+  const [pushEnabled, setPushEnabled] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [testingPush, setTestingPush] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const supported =
+      'Notification' in window && 'serviceWorker' in navigator && 'PushManager' in window;
+    setPushSupported(supported);
+    if (!supported) return;
+
+    navigator.serviceWorker
+      .register('/sw.js')
+      .then(async (reg) => {
+        const sub = await reg.pushManager.getSubscription();
+        if (sub && Notification.permission === 'granted') {
+          setPushEnabled(true);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleToggleWebPush = async () => {
+    if (!pushSupported || pushBusy) return;
+    setPushBusy(true);
+    try {
+      const reg = await navigator.serviceWorker.register('/sw.js');
+      await navigator.serviceWorker.ready;
+
+      if (pushEnabled) {
+        const sub = await reg.pushManager.getSubscription();
+        if (sub) {
+          await fetch('/api/admin/push/subscribe', {
+            method: 'DELETE',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ endpoint: sub.endpoint }),
+          });
+          await sub.unsubscribe();
+        }
+        setPushEnabled(false);
+        showToast({ title: 'ปิดการแจ้งเตือนบนอุปกรณ์นี้แล้ว', variant: 'info' });
+      } else {
+        const permission = await Notification.requestPermission();
+        if (permission !== 'granted') {
+          showToast({ title: 'กรุณาอนุญาตการแจ้งเตือนในเบราว์เซอร์', variant: 'error' });
+          setPushBusy(false);
+          return;
+        }
+
+        let publicKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || '';
+        if (!publicKey) {
+          const res = await fetch('/api/admin/push/subscribe');
+          if (res.ok) {
+            const data = await res.json();
+            publicKey = data.publicKey || '';
+          }
+        }
+        if (!publicKey) throw new Error('Missing VAPID public key');
+
+        let sub = await reg.pushManager.getSubscription();
+        if (!sub) {
+          sub = await reg.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: urlBase64ToUint8Array(publicKey),
+          });
+        }
+
+        const saveRes = await fetch('/api/admin/push/subscribe', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ subscription: sub.toJSON() }),
+        });
+
+        if (!saveRes.ok) throw new Error('Failed to save admin subscription');
+        setPushEnabled(true);
+        showToast({ title: 'เปิดแจ้งเตือนออเดอร์ใหม่บนอุปกรณ์นี้แล้ว', variant: 'success' });
+      }
+    } catch (err) {
+      console.error('Admin web push toggle error:', err);
+      showToast({ title: 'ไม่สามารถตั้งค่าการแจ้งเตือนได้', variant: 'error' });
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const handleTestWebPush = async () => {
+    if (testingPush) return;
+    setTestingPush(true);
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      const sub = await reg.pushManager.getSubscription();
+      const res = await fetch('/api/admin/push/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ endpoint: sub?.endpoint }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || 'ส่งทดสอบไม่สำเร็จ');
+      }
+      showToast({ title: 'ส่งการแจ้งเตือนทดสอบแล้ว', variant: 'success' });
+    } catch (err: any) {
+      showToast({ title: err?.message || 'ส่งทดสอบไม่สำเร็จ', variant: 'error' });
+    } finally {
+      setTestingPush(false);
+    }
+  };
 
   const breadcrumbs = getBreadcrumbs(pathname);
   const pendingCount = pendingOrders.length;
@@ -179,14 +302,68 @@ export default function AdminHeader({
               aria-expanded={notifOpen}
             >
               <FontAwesomeIcon icon={faBell} className="w-3.5 h-3.5" />
-              {pendingCount > 0 && (
+              {pendingCount > 0 ? (
                 <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-semantic-red text-white text-[10px] font-mono-num font-semibold flex items-center justify-center">
                   {pendingCount > 99 ? '99+' : pendingCount}
                 </span>
-              )}
+              ) : pushSupported && !pushEnabled ? (
+                <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-amber-500" title="ยังไม่ได้เปิดแจ้งเตือนบนอุปกรณ์นี้" />
+              ) : null}
             </button>
           }
         >
+          {/* Web Push Device Control */}
+          {pushSupported && (
+            <div className="px-3 py-2.5 border-b border-surface-border-light bg-surface-secondary/70 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-ink flex items-center gap-1.5">
+                    <FontAwesomeIcon
+                      icon={pushEnabled ? faCheckCircle : faBell}
+                      className={`w-3 h-3 ${pushEnabled ? 'text-primary-text' : 'text-amber-500'}`}
+                    />
+                    <span>แจ้งเตือนบนอุปกรณ์นี้</span>
+                  </div>
+                  <p className="text-[10px] text-ink-muted truncate mt-0.5">
+                    {pushEnabled ? 'พร้อมรับแจ้งเตือนออเดอร์ใหม่ทันที' : 'เปิดเพื่อรับแจ้งเตือนเมื่อมีคำสั่งซื้อ'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleToggleWebPush}
+                  disabled={pushBusy}
+                  className={`px-2.5 py-1 rounded text-[11px] font-medium transition-colors shrink-0 ${
+                    pushEnabled
+                      ? 'bg-surface border border-surface-border text-ink-secondary hover:text-ink'
+                      : 'bg-primary text-white hover:bg-primary-dk'
+                  }`}
+                >
+                  {pushBusy ? (
+                    <FontAwesomeIcon icon={faSpinner} className="w-3 h-3 animate-spin" />
+                  ) : pushEnabled ? (
+                    'ปิด'
+                  ) : (
+                    'เปิดใช้งาน'
+                  )}
+                </button>
+              </div>
+              {pushEnabled && (
+                <button
+                  type="button"
+                  onClick={handleTestWebPush}
+                  disabled={testingPush}
+                  className="w-full py-1 px-2 rounded border border-surface-border bg-surface hover:bg-surface-secondary text-[11px] text-ink-secondary hover:text-ink flex items-center justify-center gap-1.5 transition-colors"
+                >
+                  <FontAwesomeIcon
+                    icon={testingPush ? faSpinner : faPaperPlane}
+                    className={`w-2.5 h-2.5 ${testingPush ? 'animate-spin' : ''}`}
+                  />
+                  <span>ทดสอบส่งแจ้งเตือน</span>
+                </button>
+              )}
+            </div>
+          )}
+
           <div className="px-3 py-2 border-b border-surface-border-light flex items-center justify-between">
             <span className="text-xs font-semibold text-ink">ออเดอร์รอยืนยัน</span>
             <span className="text-[11px] font-mono-num text-ink-muted">
