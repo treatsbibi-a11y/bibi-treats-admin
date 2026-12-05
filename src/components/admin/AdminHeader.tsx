@@ -148,7 +148,19 @@ export default function AdminHeader({
         setPushEnabled(false);
         showToast({ title: 'ปิดการแจ้งเตือนบนอุปกรณ์นี้แล้ว', variant: 'info' });
       } else {
-        const permission = await Notification.requestPermission();
+        let permission: NotificationPermission = Notification.permission;
+        if (permission === 'denied') {
+          showToast({ title: 'การแจ้งเตือนถูกปิดไว้ กรุณาเปิดสิทธิ์ที่ไอคอนแม่กุญแจหรือใช้ Chrome', variant: 'error' });
+          setPushBusy(false);
+          return;
+        }
+        if (permission === 'default') {
+          permission = await withTimeout(
+            Notification.requestPermission(),
+            6000,
+            'เบราว์เซอร์นี้ไม่แสดงหน้าต่างขอสิทธิ์แจ้งเตือน กรุณาใช้ Google Chrome'
+          );
+        }
         if (permission !== 'granted') {
           showToast({ title: 'กรุณาอนุญาตการแจ้งเตือนในเบราว์เซอร์', variant: 'error' });
           setPushBusy(false);
