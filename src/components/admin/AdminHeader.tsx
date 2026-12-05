@@ -37,6 +37,46 @@ function urlBase64ToUint8Array(base64String: string) {
   return outputArray;
 }
 
+function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(message)), ms);
+    promise
+      .then((val) => {
+        clearTimeout(timer);
+        resolve(val);
+      })
+      .catch((err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+  });
+}
+
+async function waitForActiveWorker(reg: ServiceWorkerRegistration, timeoutMs = 4000): Promise<ServiceWorkerRegistration> {
+  if (reg.active) return reg;
+  const worker = reg.installing || reg.waiting;
+  if (!worker) return reg;
+
+  await withTimeout(
+    new Promise<void>((resolve) => {
+      if (worker.state === 'activated') {
+        resolve();
+        return;
+      }
+      const onChange = () => {
+        if (worker.state === 'activated' || reg.active) {
+          worker.removeEventListener('statechange', onChange);
+          resolve();
+        }
+      };
+      worker.addEventListener('statechange', onChange);
+    }),
+    timeoutMs,
+    'Service Worker ใช้เวลาเปิดนานเกินไป'
+  );
+  return reg;
+}
+
 interface AdminHeaderProps {
   onOpenMobileSidebar: () => void;
   onToggleDesktopSidebar: () => void;
@@ -88,17 +128,21 @@ export default function AdminHeader({
     if (!pushSupported || pushBusy) return;
     setPushBusy(true);
     try {
-      const reg = await navigator.serviceWorker.register('/sw.js');
-      await navigator.serviceWorker.ready;
-
       if (pushEnabled) {
+        const reg =
+          (await navigator.serviceWorker.getRegistration('/')) ||
+          (await navigator.serviceWorker.register('/sw.js'));
         const sub = await reg.pushManager.getSubscription();
         if (sub) {
-          await fetch('/api/admin/push/subscribe', {
-            method: 'DELETE',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ endpoint: sub.endpoint }),
-          });
+          await withTimeout(
+            fetch('/api/admin/push/subscribe', {
+              method: 'DELETE',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ endpoint: sub.endpoint }),
+            }),
+            5000,
+            'ยกเลิกการแจ้งเตือนล่าช้า'
+          );
           await sub.unsubscribe();
         }
         setPushEnabled(false);
@@ -111,29 +155,53 @@ export default function AdminHeader({
           return;
         }
 
-        let publicKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || '';
-        if (!publicKey) {
-          const res = await fetch('/api/admin/push/subscribe');
-          if (res.ok) {
-            const data = await res.json();
-            publicKey = data.publicKey || '';
-          }
-        }
+        const [reg, publicKey] = await Promise.all([
+          (async () => {
+            const existing =
+              (await navigator.serviceWorker.getRegistration('/')) ||
+              (await navigator.serviceWorker.register('/sw.js'));
+            return waitForActiveWorker(existing, 4000);
+          })(),
+          (async () => {
+            let key = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || '';
+            if (!key) {
+              const res = await withTimeout(
+                fetch('/api/admin/push/subscribe'),
+                5000,
+                'ดึงคีย์แจ้งเตือนล่าช้า'
+              );
+              if (res.ok) {
+                const data = await res.json();
+                key = data.publicKey || '';
+              }
+            }
+            return key;
+          })(),
+        ]);
+
         if (!publicKey) throw new Error('Missing VAPID public key');
 
         let sub = await reg.pushManager.getSubscription();
         if (!sub) {
-          sub = await reg.pushManager.subscribe({
-            userVisibleOnly: true,
-            applicationServerKey: urlBase64ToUint8Array(publicKey),
-          });
+          sub = await withTimeout(
+            reg.pushManager.subscribe({
+              userVisibleOnly: true,
+              applicationServerKey: urlBase64ToUint8Array(publicKey),
+            }),
+            8000,
+            'การเชื่อมต่อ Push ใช้เวลานานเกินไป'
+          );
         }
 
-        const saveRes = await fetch('/api/admin/push/subscribe', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ subscription: sub.toJSON() }),
-        });
+        const saveRes = await withTimeout(
+          fetch('/api/admin/push/subscribe', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ subscription: sub.toJSON() }),
+          }),
+          6000,
+          'บันทึกข้อมูลแจ้งเตือนล่าช้า'
+        );
 
         if (!saveRes.ok) throw new Error('Failed to save admin subscription');
         setPushEnabled(true);
